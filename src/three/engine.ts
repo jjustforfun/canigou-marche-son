@@ -1,5 +1,11 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
+import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
+import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer.js";
+import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
+import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
+import { SMAAPass } from "three/examples/jsm/postprocessing/SMAAPass.js";
+import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 import { buildWorld } from "./world";
 import { createBulbs, createHalos, createPools, createSmoke, createSnow } from "./effects";
 import { createPeople } from "./people";
@@ -66,7 +72,8 @@ export function createEngine(container: HTMLElement, options: EngineOptions) {
   const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
   const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
-  let pixelRatio = Math.min(window.devicePixelRatio, mobile ? 1.5 : 1.75);
+  // Résolution native (jusqu'à 2×) : première source de « pixelisation » supprimée.
+  let pixelRatio = Math.min(window.devicePixelRatio, mobile ? 1.75 : 2);
   renderer.setPixelRatio(pixelRatio);
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -79,6 +86,12 @@ export function createEngine(container: HTMLElement, options: EngineOptions) {
   const scene = new THREE.Scene();
   const fog = new THREE.FogExp2(PRESETS.dusk.fog, PRESETS.dusk.fogDensity);
   scene.fog = fog;
+  // Éclairage d'environnement (IBL) : les matériaux reçoivent des reflets et
+  // une lumière d'appoint douce et directionnelle, fini l'aspect « carton plat ».
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+  scene.environmentIntensity = 0.35;
+  pmrem.dispose();
   const camera = new THREE.PerspectiveCamera(42, 1, 0.5, 600);
 
   clearSigns();
@@ -93,7 +106,18 @@ export function createEngine(container: HTMLElement, options: EngineOptions) {
   const SNOW_MAX = mobile ? 2600 : 5200;
   const snow = createSnow(SNOW_MAX);
   const people = createPeople(mobile);
-  scene.add(bulbs.mesh, halos.points, pools.mesh, smoke.mesh, snow.mesh, people.mesh, people.shadow);
+  scene.add(bulbs.mesh, halos.points, pools.mesh, smoke.mesh, snow.mesh, people.mesh, people.roundMesh, people.shadow);
+
+  /* ----------------------- Post-traitement (qualité) ----------------------
+   * Bloom léger (les lumières « bavent » comme de vrais globes), puis SMAA :
+   * anti-crénelage bien supérieur au seul MSAA sur les arêtes des voxels. */
+  const composer = new EffectComposer(renderer);
+  composer.setPixelRatio(pixelRatio);
+  composer.addPass(new RenderPass(scene, camera));
+  const bloomPass = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.38, 0.55, 0.82);
+  composer.addPass(bloomPass);
+  composer.addPass(new OutputPass());
+  composer.addPass(new SMAAPass());
 
   /* ------------------------------- Ciel ----------------------------------- */
 
@@ -137,6 +161,37 @@ export function createEngine(container: HTMLElement, options: EngineOptions) {
     color: 0xdfe8ff, size: 1.8, sizeAttenuation: false, transparent: true, fog: false, depthWrite: false,
   });
   scene.add(new THREE.Points(starGeometry, starMaterial));
+
+  // Lune (disque + halo diffus) et nuages lents formés de volumes sphériques.
+  const moonMaterial = new THREE.MeshBasicMaterial({ color: 0xeef3ff, fog: false, transparent: true, opacity: 0.35 });
+  const moon = new THREE.Mesh(new THREE.SphereGeometry(9, 24, 18), moonMaterial);
+  moon.position.set(-150, 118, -285);
+  const moonHaloMaterial = new THREE.MeshBasicMaterial({
+    color: 0xbcd2ff, fog: false, transparent: true, opacity: 0.1,
+    blending: THREE.AdditiveBlending, depthWrite: false,
+  });
+  const moonHalo = new THREE.Mesh(new THREE.SphereGeometry(17, 24, 18), moonHaloMaterial);
+  moonHalo.position.copy(moon.position);
+  scene.add(moon, moonHalo);
+
+  const cloudMaterial = new THREE.MeshStandardMaterial({
+    color: 0xf2f4fb, roughness: 1, transparent: true, opacity: 0.34, fog: false, depthWrite: false,
+  });
+  const cloudGeometry = new THREE.SphereGeometry(1, 14, 10);
+  const clouds: THREE.Group[] = [];
+  for (let i = 0; i < 6; i++) {
+    const cloud = new THREE.Group();
+    const puffs = 5 + Math.floor(rand() * 4);
+    for (let k = 0; k < puffs; k++) {
+      const puff = new THREE.Mesh(cloudGeometry, cloudMaterial);
+      puff.position.set((k - puffs / 2) * 5 + rand() * 3, (rand() - 0.5) * 1.6, (rand() - 0.5) * 4);
+      puff.scale.set(4.5 + rand() * 4, 1.5 + rand() * 0.9, 2.6 + rand() * 1.4);
+      cloud.add(puff);
+    }
+    cloud.position.set(-190 + i * 62 + rand() * 24, 58 + rand() * 26, -150 - rand() * 90);
+    clouds.push(cloud);
+    scene.add(cloud);
+  }
 
   /* ------------------------------ Lumières -------------------------------- */
 
@@ -194,6 +249,10 @@ export function createEngine(container: HTMLElement, options: EngineOptions) {
     halos.material.uniforms.uStrength.value = num.halo;
     pools.material.opacity = num.pool;
     starMaterial.opacity = num.stars;
+    bloomPass.strength = 0.16 + num.glow * 0.2;
+    moonMaterial.opacity = num.stars;
+    moonHaloMaterial.opacity = num.stars * 0.14;
+    cloudMaterial.opacity = 0.36 - num.stars * 0.12;
     points.forEach((p) => (p.intensity = num.point));
   };
   applyAmbience(1);
@@ -248,6 +307,7 @@ export function createEngine(container: HTMLElement, options: EngineOptions) {
     width = container.clientWidth;
     height = container.clientHeight;
     renderer.setSize(width, height);
+    composer.setSize(width, height);
     camera.aspect = width / height;
     camera.fov = width < height ? 54 : 42;
     camera.updateProjectionMatrix();
@@ -353,8 +413,13 @@ export function createEngine(container: HTMLElement, options: EngineOptions) {
     snow.mesh.count = Math.round(SNOW_MAX * snowAmount);
     smoke.update(time);
     people.update(time, dt);
+    // Dérive lente des nuages (bouclée hors champ).
+    clouds.forEach((cloud, i) => {
+      cloud.position.x += dt * (0.35 + i * 0.06);
+      if (cloud.position.x > 240) cloud.position.x = -240;
+    });
 
-    renderer.render(scene, camera);
+    composer.render();
     updateMarkers();
 
     // Résolution adaptative pour tenir ~60 images/seconde.
@@ -364,6 +429,7 @@ export function createEngine(container: HTMLElement, options: EngineOptions) {
       if (frames / fpsTime < 45 && pixelRatio > 1) {
         pixelRatio = Math.max(1, pixelRatio - 0.25);
         renderer.setPixelRatio(pixelRatio);
+        composer.setPixelRatio(pixelRatio);
         resize();
       }
       frames = 0;
@@ -408,6 +474,7 @@ export function createEngine(container: HTMLElement, options: EngineOptions) {
         const material = mesh.material as THREE.Material | THREE.Material[] | undefined;
         (Array.isArray(material) ? material : material ? [material] : []).forEach((m) => m.dispose());
       });
+      composer.dispose();
       renderer.dispose();
       renderer.domElement.remove();
     },

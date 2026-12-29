@@ -20,17 +20,24 @@ const SKINS = [0xf2c9a0, 0xd9a06f, 0xa8714a, 0xf6d7b8];
 const HATS = [0xe63946, 0xf4a261, 0x2a9d8f, 0xf1faee, 0x264653, 0x8d2f4b];
 
 // [x, y, z, w, h, d] — modèle local d'un personnage, face vers +Z.
+// Tête, bonnet et pompon sont des sphères séparées (voir plus bas) : ce sont
+// elles qui cassent le plus l'effet « bonhomme en cubes ».
 const PARTS: number[][] = [
   [-0.14, 0.28, 0, 0.22, 0.56, 0.26], // jambe G
   [0.14, 0.28, 0, 0.22, 0.56, 0.26], // jambe D
   [0, 0.88, 0, 0.58, 0.66, 0.36], // manteau
   [-0.38, 0.9, 0, 0.16, 0.56, 0.22], // bras G
   [0.38, 0.9, 0, 0.16, 0.56, 0.22], // bras D
-  [0, 1.45, 0, 0.44, 0.42, 0.42], // tête
-  [0, 1.73, 0, 0.5, 0.18, 0.48], // bonnet
-  [0, 1.9, 0, 0.16, 0.16, 0.16], // pompon
+  [0, 1.66, 0, 0.52, 0.1, 0.5], // rebord du bonnet
   [0, 1.22, 0.02, 0.54, 0.14, 0.44], // écharpe
   [0.48, 0.55, 0.02, 0.2, 0.28, 0.32], // cabas
+];
+
+// Sphères d'un personnage : [y, diamètre, écrasement Y, index couleur]
+const ROUND_PARTS: [number, number, number][] = [
+  [1.45, 0.47, 1], // tête
+  [1.7, 0.5, 0.62], // calotte du bonnet
+  [1.93, 0.17, 1], // pompon
 ];
 
 export function createPeople(mobile: boolean) {
@@ -84,6 +91,16 @@ export function createPeople(mobile: boolean) {
   mesh.frustumCulled = false;
   mesh.receiveShadow = true;
 
+  // Têtes / bonnets / pompons sphériques, lissés (segments suffisants pour
+  // ne plus lire la moindre facette à distance de caméra du diorama).
+  const roundMesh = new THREE.InstancedMesh(
+    new THREE.SphereGeometry(0.5, 14, 10),
+    new THREE.MeshStandardMaterial({ roughness: 0.75 }),
+    people.length * ROUND_PARTS.length,
+  );
+  roundMesh.frustumCulled = false;
+  roundMesh.receiveShadow = true;
+
   // Ombres de contact (les personnages bougent : pas d'ombre projetée).
   const shadow = new THREE.InstancedMesh(
     new THREE.CircleGeometry(0.46, 10).rotateX(-Math.PI / 2),
@@ -100,9 +117,10 @@ export function createPeople(mobile: boolean) {
     const hat = pick(HATS);
     const scarf = pick(HATS);
     const bag = rand() < 0.5 ? 0xc9a36a : 0x5b3a29;
-    [pants, pants, coat, coat, coat, skin, hat, 0xfafafa, scarf, bag].forEach((c, k) =>
+    [pants, pants, coat, coat, coat, hat, scarf, bag].forEach((c, k) =>
       mesh.setColorAt(i * PARTS.length + k, color.set(c)),
     );
+    [skin, hat, 0xfafafa].forEach((c, k) => roundMesh.setColorAt(i * ROUND_PARTS.length + k, color.set(c)));
   });
 
   const root = new THREE.Matrix4();
@@ -158,12 +176,17 @@ export function createPeople(mobile: boolean) {
         }
         mesh.setMatrixAt(i * PARTS.length + k, out.multiplyMatrices(root, local));
       });
+      ROUND_PARTS.forEach(([py, d, squash], k) => {
+        local.compose(p.set(0, py, 0), q.identity(), s.set(d, d * squash, d));
+        roundMesh.setMatrixAt(i * ROUND_PARTS.length + k, out.multiplyMatrices(root, local));
+      });
       shadow.setMatrixAt(i, out.makeTranslation(person.x, 0.165, person.z));
     });
     mesh.instanceMatrix.needsUpdate = true;
+    roundMesh.instanceMatrix.needsUpdate = true;
     shadow.instanceMatrix.needsUpdate = true;
   };
 
   update(0, 0);
-  return { mesh, shadow, update };
+  return { mesh, roundMesh, shadow, update };
 }

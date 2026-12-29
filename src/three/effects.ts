@@ -66,7 +66,9 @@ export function createSnow(maxCount: number) {
 
 export function createBulbs(bulbs: Light[]) {
   const rand = makeRandom(5);
-  const geometry = new THREE.BoxGeometry(0.14, 0.17, 0.14);
+  // Ampoules sphériques : un globe de verre, pas un dé lumineux.
+  const geometry = new THREE.SphereGeometry(0.095, 10, 8);
+  geometry.scale(1, 1.2, 1);
   const colors = new Float32Array(bulbs.length * 3);
   const phases = new Float32Array(bulbs.length);
   const c = new THREE.Color();
@@ -208,7 +210,8 @@ export function createSmoke(sources: THREE.Vector3[]) {
     opacity: 0.3,
     depthWrite: false,
   });
-  const mesh = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), material, sources.length * PUFFS);
+  // Volutes sphériques aplaties plutôt que cubes de brume.
+  const mesh = new THREE.InstancedMesh(new THREE.SphereGeometry(0.5, 12, 9), material, sources.length * PUFFS);
   mesh.frustumCulled = false;
   const dummy = new THREE.Object3D();
   const update = (time: number) => {
@@ -223,7 +226,7 @@ export function createSmoke(sources: THREE.Vector3[]) {
           s.z + Math.cos(t * 7 + i * 1.7) * 0.25,
         );
         dummy.rotation.set(t * 2, i + t * 3, 0);
-        dummy.scale.setScalar(scale);
+        dummy.scale.set(scale, scale * 0.72, scale);
         dummy.updateMatrix();
         mesh.setMatrixAt(n++, dummy.matrix);
       }

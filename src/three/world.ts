@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { makeRandom, VoxelBuilder, type Layer } from "./voxel";
+import { addSurfaceDetail, makeRandom, VoxelBuilder, type Layer } from "./voxel";
 import { makeSign, type SignStyle } from "./signs";
 import type { Light } from "./effects";
 
@@ -693,17 +693,178 @@ export function buildWorld(): World {
     }
   }
 
+  /* ------------- Passe de détails : organique, usure, petits props --------
+   * Rand dédié : il ne perturbe pas la composition historique de la scène. */
+
+  const dr = makeRandom(9876);
+  const pickD = <T,>(a: T[]) => a[Math.floor(dr() * a.length)];
+  const DETAIL_GREENS = [0x1f5c3a, 0x26704a, 0x1a4d35, 0x2d7a4f];
+
+  // Tas de neige doux (plus de marches d'escalier cubiques au bord des chemins).
+  const snowMound = (x: number, z: number, s = 1) => {
+    b.ball(x, 0.3 * s, z, 1.6 * s, 0.6 * s, 1.25 * s, dr() < 0.5 ? SNOW : SNOW_SHADE, "snow");
+    b.ball(x + 0.4 * s, 0.22 * s, z + 0.18 * s, 0.95 * s, 0.42 * s, 0.8 * s, SNOW, "snow");
+  };
+  // Buisson rond coiffé de neige.
+  const bush = (x: number, z: number, s = 1) => {
+    b.ball(x, 0.55 * s, z, 1.1 * s, 0.9 * s, 1.1 * s, pickD(DETAIL_GREENS));
+    b.ball(x + 0.08 * s, 0.86 * s, z, 0.82 * s, 0.42 * s, 0.82 * s, SNOW, "snow");
+    b.ball(x - 0.3 * s, 0.42 * s, z + 0.25 * s, 0.55 * s, 0.5 * s, 0.55 * s, pickD(DETAIL_GREENS));
+  };
+  // Petit sapin en pot, conique (branches en cônes, pas en cubes), décoré de boules.
+  const miniTree = (x: number, z: number, s = 1) => {
+    b.box(x, 0.3 * s, z, 0.62 * s, 0.6 * s, 0.62 * s, 0x8a4636);
+    b.box(x, 0.66 * s, z, 0.2 * s, 0.35 * s, 0.2 * s, 0x4a2f1e);
+    const tiers: [number, number, number][] = [[1.35, 1.05, 1.0], [1.05, 1.55, 0.78], [0.72, 2.0, 0.55]];
+    tiers.forEach(([w, y, snowW], i) => {
+      b.cone(x, y * s, z, w * s, 1.05 * s, w * s, DETAIL_GREENS[i % DETAIL_GREENS.length], "matte", dr() * 0.6);
+      b.cone(x + 0.1 * s, (y + 0.28) * s, z, snowW * s, 0.5 * s, snowW * s, SNOW, "snow", dr() * 0.6);
+    });
+    for (let k = 0; k < 6; k++) {
+      const a = dr() * Math.PI * 2;
+      const y = (1.0 + dr() * 1.2) * s;
+      const r = (0.62 - (y / s - 1) * 0.22) * s;
+      b.ball(x + Math.cos(a) * r, y, z + Math.sin(a) * r, 0.17 * s, 0.17 * s, 0.17 * s,
+        pickD([0xff4d4d, 0xffd23f, 0x4dc9ff, 0xffe9a8]), "glow");
+    }
+    b.ball(x, 2.62 * s, z, 0.2 * s, 0.2 * s, 0.2 * s, 0xffe9a8, "glow");
+  };
+
+  // Bordures de trottoir le long de l'allée : le sol cesse d'être une nappe plate.
+  for (let z = -1.5; z < 35; z += 1.02) {
+    for (const sx of [-1, 1]) {
+      b.box(sx * 3.85, 0.17, z, 0.28, 0.22, 0.98, 0x8d8578);
+      b.box(sx * 3.85, 0.3, z, 0.3, 0.05, 1.0, SNOW, "snow");
+    }
+  }
+  // Traces de pas dans la neige tassée (allée puis anneau de la place).
+  const footprint = (x: number, y: number, z: number, rot: number) =>
+    b.box(x, y, z, 0.19, 0.035, 0.3, 0xa9bad8, "snow", rot);
+  for (let i = 0; i < 42; i++) {
+    const z = 0.6 + i * 0.78;
+    const x = Math.sin(i * 0.55) * 0.9 + (i % 2 ? 0.19 : -0.19);
+    footprint(x, 0.145, z, Math.sin(i * 0.55) * 0.25);
+  }
+  for (let i = 0; i < 46; i++) {
+    const a = (i / 46) * Math.PI * 2;
+    footprint(Math.cos(a) * 8.1, 0.145, -9 + Math.sin(a) * 8.1, -a + (i % 2 ? 0.16 : -0.16));
+  }
+
+  // Sapins en pot le long de l'allée et buissons autour de la place.
+  for (const sx of [-1, 1]) for (const z of [3.8, 10.8, 17.8, 24.6]) miniTree(sx * 4.6, z, 0.9 + dr() * 0.25);
+  for (let i = 0; i < 12; i++) {
+    const a = (i / 12) * Math.PI * 2 + 0.26;
+    if (Math.sin(a) > 0.82) continue; // passage sud de la place
+    const x = Math.cos(a) * 11.1;
+    const z = -9 + Math.sin(a) * 11.1;
+    if (i % 3 === 0) miniTree(x, z, 0.85); else bush(x, z, 0.9 + dr() * 0.4);
+  }
+
+  // Clôture basse autour du grand sapin, avec guirlande festive.
+  b.push(0, 0, -9);
+  {
+    const FR = 5.7;
+    const SEG = 26;
+    for (let i = 0; i < SEG; i++) {
+      const a = (i / SEG) * Math.PI * 2;
+      const x = Math.cos(a) * FR;
+      const z = Math.sin(a) * FR;
+      b.box(x, 0.55, z, 0.14, 0.85, 0.14, WOOD_DARK);
+      b.ball(x, 1.02, z, 0.2, 0.16, 0.2, SNOW, "snow");
+      const a2 = ((i + 1) / SEG) * Math.PI * 2;
+      const mx = Math.cos((a + a2) / 2) * FR;
+      const mz = Math.sin((a + a2) / 2) * FR;
+      const chord = 2 * FR * Math.sin(Math.PI / SEG) + 0.06;
+      for (const ry of [0.42, 0.78]) b.box(mx, ry, mz, chord, 0.07, 0.06, 0x6b4a2f, "matte", -(a + a2) / 2 - Math.PI / 2);
+      if (i % 2 === 0) garland([x, 0.92, z], [Math.cos(a2) * FR, 0.92, Math.sin(a2) * FR], 0.1, 0.42, FESTIVE);
+    }
+    // Boules supplémentaires accrochées aux branches basses du grand sapin.
+    for (let i = 0; i < 64; i++) {
+      const a = dr() * Math.PI * 2;
+      const y = 2.1 + dr() * 7.5;
+      const r = Math.max(0.5, 4.55 * (1 - (y - 2) / 10.6) + 0.3);
+      b.ball(Math.cos(a) * r, y, Math.sin(a) * r, 0.24, 0.24, 0.24,
+        pickD([0xff4d4d, 0xffd23f, 0x4dc9ff, 0xff8fab, 0xffffff]), "glow");
+    }
+  }
+  b.pop();
+
+  // Caisses, cageots et sacs au pied des chalets : la vie du marché.
+  const crateStack = (x: number, z: number, rot: number) => {
+    b.push(x, 0, z, rot);
+    const n = 2 + Math.floor(dr() * 2);
+    for (let i = 0; i < n; i++) {
+      b.box((dr() - 0.5) * 0.14, 0.5 + i * 0.52, (dr() - 0.5) * 0.14, 0.82, 0.48, 0.82, pickD(WOOD), "matte", (dr() - 0.5) * 0.35);
+      for (let k = 0; k < 3; k++) {
+        b.ball(-0.2 + k * 0.2, 0.82 + i * 0.52, (dr() - 0.5) * 0.3, 0.19, 0.19, 0.19,
+          pickD([0xe74c3c, 0xf39c12, 0x5dab4a, 0xf4c95d]));
+      }
+    }
+    b.ball(0.85, 0.35, 0.3, 0.62, 0.7, 0.62, 0xb59a72); // sac de toile
+    b.ball(0.85, 0.72, 0.3, 0.4, 0.25, 0.4, 0xc7ab7f);
+    b.pop();
+  };
+  crateStack(-10.9, 1.6, 0.4);
+  crateStack(10.9, 8.2, -0.3);
+  crateStack(-10.9, 15.4, -0.5);
+  crateStack(11, 21.6, 0.2);
+  crateStack(-13.6, -7.6, 0.9);
+  crateStack(14.2, -0.6, -0.8);
+
+  // Végétation et rochers organiques dans les zones enneigées extérieures.
+  for (let i = 0; i < 130; i++) {
+    const x = -34 + dr() * 68;
+    const z = -34 + dr() * 68;
+    const outer = Math.abs(x) > 21 || (z > 25 && Math.abs(x) > 9);
+    const nearHouse = (x < -23 && z < 29 && z > -23) || (x > 23 && z < -11) || inParking(x, z) || inForecourt(x, z);
+    if (!outer || nearHouse || inPlaza(x, z) || inAlley(x, z)) continue;
+    const r = dr();
+    if (r < 0.42) bush(x, z, 0.7 + dr() * 0.7);
+    else if (r < 0.72) snowMound(x, z, 0.8 + dr() * 1.1);
+    else if (r < 0.88) b.shape("ball", x, 0.25, z, 0.7 + dr() * 0.8, 0.45 + dr() * 0.3, 0.6 + dr() * 0.7, pickD([0x8b93a5, 0x767d8f, 0x9aa1b1]), "matte", dr() * 2);
+    else miniTree(x, z, 0.8 + dr() * 0.5);
+  }
+
+  // Détail du centre commercial : joints de façade et nervures de l'auvent.
+  for (let x = -18; x <= 18; x += 3) b.box(x, 3.4, -27.44, 0.09, 6.1, 0.06, 0x565d68);
+  for (let x = -10.5; x <= 10.5; x += 1.75) b.box(x, 5.57, -22.3, 0.09, 0.05, 7.1, 0x8f8c85);
+  b.box(0, 6.9, -27.35, 40.2, 0.1, 0.12, 0xd8d3c4);
+
+  // Flaques gelées : miroirs froids qui captent l'éclairage ambiant (IBL).
+  const iceMaterial = new THREE.MeshStandardMaterial({ color: 0x9fc0e8, roughness: 0.13, metalness: 0.5 });
+  const iceGeometry = new THREE.CircleGeometry(1, 26).rotateX(-Math.PI / 2);
+  for (const [x, z, w, d, y] of [[5.9, -3.4, 1.7, 1.1, 0.135], [-6.1, -14.6, 1.4, 0.9, 0.135], [1.9, 16.5, 1.5, 1, 0.135], [23.8, 10.5, 2.2, 1.4, 0.115]] as const) {
+    const ice = new THREE.Mesh(iceGeometry, iceMaterial);
+    ice.position.set(x, y, z);
+    ice.scale.set(w, 1, d);
+    ice.receiveShadow = true;
+    group.add(ice);
+  }
+
+  // Rochers et sapins supplémentaires sur les pentes du Canigó.
+  for (let i = 0; i < 110; i++) {
+    const x = -88 + dr() * 168;
+    const z = -128 + dr() * 46;
+    let h = -4;
+    for (const [px, pz, ph] of peaks) h = Math.max(h, ph - Math.hypot(x - px, (z - pz) * 1.3) * 0.98);
+    if (h < 0.5) continue;
+    if (h < 9 && dr() < 0.75) far.cone(x, h + 0.9, z, 1.6 + dr() * 1.4, 2 + dr() * 1.6, 1.6 + dr() * 1.4, pickD([0x24483e, 0x2f5a4c, 0x1d4038]), "matte", dr() * 2);
+    else if (h >= 9) far.shape("ball", x, h + 0.2, z, 1.4 + dr() * 1.6, 0.9 + dr(), 1.2 + dr() * 1.4, 0x707a94, "matte", dr() * 2);
+  }
+
   /* ---------------------------- Assemblage final -------------------------- */
 
   const glowMaterial = new THREE.MeshBasicMaterial({ color: 0xffffff });
   const materials: Record<Layer, THREE.Material> = {
-    matte: new THREE.MeshStandardMaterial({ roughness: 0.88 }),
-    snow: new THREE.MeshStandardMaterial({ roughness: 0.42, metalness: 0.06 }),
+    matte: addSurfaceDetail(new THREE.MeshStandardMaterial({ roughness: 0.88 }), { grain: 0.1 }),
+    snow: addSurfaceDetail(new THREE.MeshStandardMaterial({ roughness: 0.38, metalness: 0.05 }), { grain: 0.055, sparkle: true }),
     glow: glowMaterial,
   };
   group.add(...b.build(materials));
 
-  const farMaterials = [0, 1].map(() => new THREE.MeshStandardMaterial({ roughness: 0.9, fog: false }));
+  const farMaterials = [0, 1].map(() =>
+    addSurfaceDetail(new THREE.MeshStandardMaterial({ roughness: 0.9, fog: false }), { grain: 0.14, frequency: 0.45 }),
+  );
   const farMeshes = far.build({ matte: farMaterials[0], snow: farMaterials[1], glow: glowMaterial });
   farMeshes.forEach((m) => (m.castShadow = m.receiveShadow = false));
   group.add(...farMeshes);
@@ -714,7 +875,7 @@ export function buildWorld(): World {
 
   const field = new THREE.Mesh(
     new THREE.PlaneGeometry(700, 700).rotateX(-Math.PI / 2),
-    new THREE.MeshStandardMaterial({ color: 0x8793b8, roughness: 0.9 }),
+    addSurfaceDetail(new THREE.MeshStandardMaterial({ color: 0x8793b8, roughness: 0.9 }), { grain: 0.07, frequency: 1.4 }),
   );
   field.position.y = -3.4;
   group.add(field);

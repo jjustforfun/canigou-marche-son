@@ -31,7 +31,8 @@ export function makeSign(width: number, height: number, title: string, sub = "",
   canvas.height = Math.round((1024 * height) / width);
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
-  texture.anisotropy = 8;
+  // Anisotropie maximale : les enseignes restent nettes en vue rasante, sans crénelage.
+  texture.anisotropy = 16;
 
   const draw = () => {
     const ctx = canvas.getContext("2d")!;
